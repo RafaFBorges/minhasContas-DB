@@ -37,6 +37,9 @@ public class RefreshTokenService {
   // Quanto tempo um token já trocado continua guardado para detectar a cópia dele (depois disso só dá 401, sem encerrar sessões)
   static final Duration ROTATED_RETENTION = Duration.ofDays(1);
   private static final SecureRandom RANDOM = new SecureRandom();
+  // JWT_SECRET não assina mais o JWT (isso é a chave RSA do JwtService): ele só serve para derivar os sucessores dos refresh tokens
+  private static final int MIN_SECRET_BYTES = 32;
+  private static final int MIN_DISTINCT_SECRET_CHARS = 10;
 
   public record Issued(String token, Instant expiresAt) {
   }
@@ -46,7 +49,7 @@ public class RefreshTokenService {
 
   private final RefreshTokenPersistence tokens;
   private final UserPersistence users;
-  // Subchave só para derivar sucessores, separada da que assina o JWT
+  // Subchave só para derivar sucessores
   private final byte[] successorKey;
   private final Duration ttl;
   private final Duration maxChain;
@@ -67,8 +70,7 @@ public class RefreshTokenService {
 
   public RefreshTokenService(RefreshTokenPersistence tokens, UserPersistence users, String secret, Duration ttl,
       Duration maxChain, Duration reuseGrace, int maxSessions, Clock clock) {
-    // A mesma exigência do JwtService (o construtor público existe para testes)
-    byte[] secretBytes = JwtService.requireStrongSecret(secret);
+    byte[] secretBytes = requireStrongSecret(secret);
     // Configuração inválida derruba a subida: com prazo zero ou negativo cada refresh token nasceria vencido e todo /refresh daria 401
     if (ttl.isZero() || ttl.isNegative())
       throw new IllegalStateException("jwt.refresh-token-days must be positive");
@@ -87,6 +89,18 @@ public class RefreshTokenService {
     this.reuseGrace = reuseGrace;
     this.maxSessions = maxSessions;
     this.clock = clock;
+  }
+
+  // Única definição de segredo aceitável. Barra o óbvio ("aaaa...", "abababab..."); não mede entropia de verdade, por isso o README
+  // manda gerar com openssl. A mensagem nunca traz o valor
+  static byte[] requireStrongSecret(String secret) {
+    byte[] bytes = secret == null ? new byte[0] : secret.getBytes(StandardCharsets.UTF_8);
+    if (bytes.length < MIN_SECRET_BYTES)
+      throw new IllegalStateException("JWT_SECRET must have at least " + MIN_SECRET_BYTES + " bytes");
+    if (secret.chars().distinct().count() < MIN_DISTINCT_SECRET_CHARS)
+      throw new IllegalStateException("JWT_SECRET is too repetitive; generate one with: openssl rand -base64 48");
+
+    return bytes;
   }
 
   // Nova sessão (login). Passando do teto de sessões por usuário, são encerradas as menos usadas há mais tempo: cada troca cria uma

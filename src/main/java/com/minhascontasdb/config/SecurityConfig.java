@@ -46,7 +46,8 @@ import jakarta.servlet.http.HttpServletResponse;
 @Configuration
 public class SecurityConfig {
   // Rotas sem login. O cabeçalho Authorization é ignorado nelas (um token vencido não pode bloquear o /login ou o /refresh)
-  private static final Set<String> PUBLIC_PATHS = Set.of("/", "/login", "/refresh", "/logout", "/register", "/error");
+  private static final Set<String> PUBLIC_PATHS = Set.of("/", "/login", "/refresh", "/logout", "/register", "/error",
+      JwtService.JWKS_PATH);
 
   @Bean
   public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper mapper) throws Exception {
