@@ -13,6 +13,7 @@ import com.minhascontasdb.inicialization.UserInitialDataEnsurer;
 import com.minhascontasdb.persistence.RefreshTokenPersistence;
 import com.minhascontasdb.persistence.UserPersistence;
 import com.minhascontasdb.service.JwtService;
+import com.minhascontasdb.service.JwtServiceTestSupport;
 import com.minhascontasdb.service.RefreshTokenService;
 import com.minhascontasdb.service.Role;
 import com.minhascontasdb.service.User;
@@ -157,21 +158,74 @@ public class TokenAuthTests {
   @Test
   void expiredAccessTokenIsUnauthorized() throws Exception {
     User user = newUser(Role.USER);
-    // Mesmo segredo, mas com o relógio 1 hora atrás: o token já nasce vencido
+    // Mesma chave, mas com o relógio 1 hora atrás: o token já nasce vencido
     Clock past = Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC);
-    String expired = new JwtService(secret, Duration.ofMinutes(15), past).issue(user).value();
+    String expired = JwtServiceTestSupport.withClock(jwtService, past).issue(user).value();
 
     listExpenses(user.getId(), "Bearer " + expired).andExpect(status().isUnauthorized())
         .andExpect(header().string("WWW-Authenticate", "Bearer error=\"invalid_token\""));
   }
 
   @Test
-  void tokenSignedWithAnotherSecretIsUnauthorized() throws Exception {
+  void tokenSignedWithAnotherKeyIsUnauthorized() throws Exception {
     User user = newUser(Role.USER);
-    String forged = new JwtService("outro-segredo-com-mais-de-trinta-e-dois-bytes-aaaa", Duration.ofMinutes(15), Clock.systemUTC())
+    String forged = JwtServiceTestSupport.withAnotherKey()
         .issue(user).value();
 
     listExpenses(user.getId(), "Bearer " + forged).andExpect(status().isUnauthorized());
+  }
+
+  // O formato antigo (HS256 com o JWT_SECRET) e o ataque de confusão (HS256 com a chave pública como segredo) são recusados
+  @Test
+  void hs256TokensAreUnauthorized() throws Exception {
+    User user = newUser(Role.ADMIN);
+    java.util.Base64.Encoder enc = java.util.Base64.getUrlEncoder().withoutPadding();
+    String header = enc.encodeToString("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes());
+    String payload = enc.encodeToString(("{\"iss\":\"" + JwtService.ISSUER + "\",\"sub\":\"" + user.getId()
+        + "\",\"username\":\"" + user.getUser() + "\",\"role\":\"ADMIN\",\"exp\":" + (Instant.now().getEpochSecond() + 600) + "}").getBytes());
+    byte[] publicKey = com.nimbusds.jose.jwk.JWKSet.parse(jwtService.jwks()).getKeys().get(0).toRSAKey().toRSAPublicKey().getEncoded();
+
+    for (byte[] hmacKey : new byte[][] { secret.getBytes(), publicKey }) {
+      javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+      mac.init(new javax.crypto.spec.SecretKeySpec(hmacKey, "HmacSHA256"));
+      String forged = header + "." + payload + "." + enc.encodeToString(mac.doFinal((header + "." + payload).getBytes()));
+
+      listExpenses(user.getId(), "Bearer " + forged).andExpect(status().isUnauthorized());
+    }
+  }
+
+  // ---------- JWKS ----------
+
+  @Test
+  void jwksIgnoresTheAcceptHeader() throws Exception {
+    for (String accept : new String[] { "application/jwk-set+json", "text/html", "text/plain", "*/*" })
+      mockMvc.perform(get("/.well-known/jwks.json").header("Accept", accept))
+          .andExpect(status().isOk())
+          .andExpect(header().string("Content-Type", org.hamcrest.Matchers.startsWith("application/json")));
+  }
+
+  @Test
+  void jwksIsPublicAndValidatesTheAccessTokens() throws Exception {
+    Tokens tokens = login(newUser(Role.USER));
+
+    // Sem Authorization (e com um inválido, que as rotas públicas ignoram)
+    String body = mockMvc.perform(get("/.well-known/jwks.json").header("Authorization", "Bearer lixo"))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Content-Type", org.hamcrest.Matchers.startsWith("application/json")))
+        .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("max-age=60")))
+        .andReturn().getResponse().getContentAsString();
+
+    JsonNode key = objectMapper.readTree(body).get("keys").get(0);
+    assertEquals("RSA", key.get("kty").asText());
+    assertEquals("RS256", key.get("alg").asText());
+    assertFalse(key.has("d") || key.has("p") || key.has("q"), "o JWKS não pode expor a chave privada");
+
+    // Quem só tem o JWKS (o intra) valida o token que a API emitiu
+    com.nimbusds.jose.jwk.RSAKey published = com.nimbusds.jose.jwk.JWKSet.parse(body).getKeys().get(0).toRSAKey();
+    String kid = objectMapper.readTree(new String(java.util.Base64.getUrlDecoder().decode(tokens.access().split("\\.")[0]))).get("kid").asText();
+    assertEquals(published.getKeyID(), kid);
+    var external = org.springframework.security.oauth2.jwt.NimbusJwtDecoder.withPublicKey(published.toRSAPublicKey()).build();
+    assertEquals(String.valueOf(tokens.userId()), external.decode(tokens.access()).getSubject());
   }
 
   @Test
