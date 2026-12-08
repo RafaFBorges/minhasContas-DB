@@ -25,6 +25,7 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minhascontasdb.dto.AuthUser;
@@ -34,6 +35,7 @@ import com.minhascontasdb.dto.Errors.ForbiddenError;
 import com.minhascontasdb.dto.Errors.InvalidAccessError;
 import com.minhascontasdb.service.JwtService;
 import com.minhascontasdb.service.Role;
+import com.minhascontasdb.service.ServiceKey;
 
 import org.springframework.web.util.UrlPathHelper;
 
@@ -41,6 +43,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 // A API é um resource server: toda rota exige "Authorization: Bearer <access token>", exceto as públicas abaixo.
+// As rotas /internal (do intra) não usam token de usuário: exigem o cabeçalho X-Service-Key (ServiceKeyFilter).
 // Os papéis (Role, RoleHierarchy) já vêm no token, mas nenhuma rota exige papel ainda: hoje todo usuário autenticado tem o mesmo acesso.
 // Ao usar hasRole(...), lembre que o papel do token só muda quando ele expira (15 min)
 @Configuration
@@ -50,7 +53,7 @@ public class SecurityConfig {
       JwtService.JWKS_PATH);
 
   @Bean
-  public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper mapper) throws Exception {
+  public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper mapper, ServiceKey serviceKey) throws Exception {
     // RFC 6750: sem token o cabeçalho é só "Bearer"; com token recusado (vencido, forjado, malformado) leva error="invalid_token".
     // Vencido e forjado não se distinguem aqui de propósito: o cliente tenta o /refresh em qualquer 401 e, se ele falhar, pede login
     AuthenticationEntryPoint unauthorized = (request, response, e) -> writeError(response, mapper,
@@ -71,7 +74,10 @@ public class SecurityConfig {
         .authorizeHttpRequests(a -> a
             .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
             .requestMatchers(SecurityConfig::isPublic).permitAll()
+            // Rotas do intra: só com a chave de serviço (o ServiceKeyFilter dá o ROLE_SERVICE); nenhum token de usuário abre
+            .requestMatchers(ServiceKeyFilter::isInternal).hasAuthority(ServiceKeyFilter.ROLE)
             .anyRequest().authenticated())
+        .addFilterBefore(new ServiceKeyFilter(serviceKey, mapper), AuthorizationFilter.class)
         .exceptionHandling(e -> e.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))
         .oauth2ResourceServer(o -> o
             .bearerTokenResolver(bearerTokenResolver())
@@ -100,7 +106,8 @@ public class SecurityConfig {
   private static BearerTokenResolver bearerTokenResolver() {
     DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
 
-    return request -> isPublic(request) ? null : resolver.resolve(request);
+    // Nas rotas /internal o cabeçalho Authorization também é ignorado: quem vale lá é a chave de serviço
+    return request -> isPublic(request) || ServiceKeyFilter.isInternal(request) ? null : resolver.resolve(request);
   }
 
   // Do JWT já validado para o usuário que os controllers recebem (@AuthenticationPrincipal AuthUser)
@@ -115,7 +122,7 @@ public class SecurityConfig {
     }
   }
 
-  private static void writeError(HttpServletResponse response, ObjectMapper mapper, int status, ErrorResponseDTO body,
+  static void writeError(HttpServletResponse response, ObjectMapper mapper, int status, ErrorResponseDTO body,
       String authenticateHeader) throws java.io.IOException {
     response.setStatus(status);
     response.setContentType(MediaType.APPLICATION_JSON_VALUE);

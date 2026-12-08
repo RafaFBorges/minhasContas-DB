@@ -70,7 +70,7 @@ public class RefreshTokenService {
 
   public RefreshTokenService(RefreshTokenPersistence tokens, UserPersistence users, String secret, Duration ttl,
       Duration maxChain, Duration reuseGrace, int maxSessions, Clock clock) {
-    byte[] secretBytes = requireStrongSecret(secret);
+    byte[] secretBytes = requireStrongSecret("JWT_SECRET", secret);
     // Configuração inválida derruba a subida: com prazo zero ou negativo cada refresh token nasceria vencido e todo /refresh daria 401
     if (ttl.isZero() || ttl.isNegative())
       throw new IllegalStateException("jwt.refresh-token-days must be positive");
@@ -93,12 +93,12 @@ public class RefreshTokenService {
 
   // Única definição de segredo aceitável. Barra o óbvio ("aaaa...", "abababab..."); não mede entropia de verdade, por isso o README
   // manda gerar com openssl. A mensagem nunca traz o valor
-  static byte[] requireStrongSecret(String secret) {
+  static byte[] requireStrongSecret(String name, String secret) {
     byte[] bytes = secret == null ? new byte[0] : secret.getBytes(StandardCharsets.UTF_8);
     if (bytes.length < MIN_SECRET_BYTES)
-      throw new IllegalStateException("JWT_SECRET must have at least " + MIN_SECRET_BYTES + " bytes");
+      throw new IllegalStateException(name + " must have at least " + MIN_SECRET_BYTES + " bytes");
     if (secret.chars().distinct().count() < MIN_DISTINCT_SECRET_CHARS)
-      throw new IllegalStateException("JWT_SECRET is too repetitive; generate one with: openssl rand -base64 48");
+      throw new IllegalStateException(name + " is too repetitive; generate one with: openssl rand -base64 48");
 
     return bytes;
   }

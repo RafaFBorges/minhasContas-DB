@@ -54,6 +54,7 @@ class JwtServiceTests {
     assertEquals("usuario", jwt.getClaimAsString(JwtService.CLAIM_USERNAME));
     assertEquals("SUPPORT", jwt.getClaimAsString(JwtService.CLAIM_ROLE));
     assertEquals("RS256", jwt.getHeaders().get("alg"));
+    assertEquals(java.util.List.of(JwtService.AUDIENCE_API), jwt.getAudience());
     assertEquals(service.keyId(), jwt.getHeaders().get("kid"));
   }
 
@@ -96,6 +97,47 @@ class JwtServiceTests {
     assertEquals(now.keyId(), past.keyId());
     now.decoder().decode(now.issue(user()).value());
     assertThrows(JwtException.class, () -> now.decoder().decode(past.issue(user()).value()));
+  }
+
+  // ---------- audiência ----------
+
+  @Test
+  void uploadTicketIsNotAnAccessTokenAndCarriesOnlyItsRequest() throws Exception {
+    JwtService service = service(KEY, Clock.systemUTC());
+    java.util.UUID requestId = java.util.UUID.randomUUID();
+
+    JwtService.AccessToken ticket = service.issueUploadTicket(7L, requestId, Duration.ofMinutes(10));
+
+    // Assinado pela mesma chave, mas a API não o aceita como access token (audiência errada)
+    assertThrows(JwtException.class, () -> service.decoder().decode(ticket.value()));
+    // Quem valida pelo JWKS (o intra) lê o conteúdo
+    RSAKey published = JWKSet.parse(service.jwks()).getKeys().get(0).toRSAKey();
+    Jwt jwt = org.springframework.security.oauth2.jwt.NimbusJwtDecoder.withPublicKey(published.toRSAPublicKey()).build()
+        .decode(ticket.value());
+    assertEquals("7", jwt.getSubject());
+    assertEquals(java.util.List.of(JwtService.AUDIENCE_INTRA_UPLOAD), jwt.getAudience());
+    assertEquals(requestId.toString(), jwt.getClaimAsString(JwtService.CLAIM_REQUEST_ID));
+    assertEquals(ticket.expiresAt(), jwt.getExpiresAt());
+    assertEquals(service.keyId(), jwt.getHeaders().get("kid"));
+    // Sem papel nem nome: o ticket não carrega mais do que precisa
+    assertEquals(null, jwt.getClaimAsString(JwtService.CLAIM_ROLE));
+    assertEquals(null, jwt.getClaimAsString(JwtService.CLAIM_USERNAME));
+  }
+
+  @Test
+  void tokenWithoutAudienceIsRejected() throws Exception {
+    JwtService service = service(KEY, Clock.systemUTC());
+    var claims = org.springframework.security.oauth2.jwt.JwtClaimsSet.builder().issuer(JwtService.ISSUER).subject("7")
+        .expiresAt(Instant.now().plusSeconds(300)).claim(JwtService.CLAIM_ROLE, "ADMIN").claim(JwtService.CLAIM_USERNAME, "x").build();
+    var jwk = new RSAKey.Builder((java.security.interfaces.RSAPublicKey) java.security.KeyFactory.getInstance("RSA")
+        .generatePublic(new java.security.spec.RSAPublicKeySpec(KEY.getModulus(), KEY.getPublicExponent()))).privateKey(KEY).build();
+    var encoder = new org.springframework.security.oauth2.jwt.NimbusJwtEncoder(
+        new com.nimbusds.jose.jwk.source.ImmutableJWKSet<>(new JWKSet(jwk)));
+    String noAudience = encoder.encode(org.springframework.security.oauth2.jwt.JwtEncoderParameters.from(
+        org.springframework.security.oauth2.jwt.JwsHeader.with(org.springframework.security.oauth2.jose.jws.SignatureAlgorithm.RS256)
+            .build(), claims)).getTokenValue();
+
+    assertThrows(JwtException.class, () -> service.decoder().decode(noAudience));
   }
 
   // ---------- JWKS ----------
