@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
+import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +26,10 @@ import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
@@ -46,6 +51,12 @@ public class JwtService {
   public static final String ISSUER = "minhascontas-db";
   public static final String CLAIM_ROLE = "role";
   public static final String CLAIM_USERNAME = "username";
+  public static final String CLAIM_REQUEST_ID = "request_id";
+  // Para quem o token vale (claim aud). O access token leva só "minhascontas-api" (o intra, ao validar o token do admin que pede logs,
+  // confere essa mesma audiência); o ticket de upload leva só "intra-upload". Cada lado recusa a audiência errada: o ticket não
+  // abre rota da API e o access token não serve de ticket
+  public static final String AUDIENCE_API = "minhascontas-api";
+  public static final String AUDIENCE_INTRA_UPLOAD = "intra-upload";
   public static final String JWKS_PATH = "/.well-known/jwks.json";
   public static final int MIN_RSA_BITS = 2048;
   // Sem teto, uma chave de 8192+ bits sobe e deixa cada /login e /refresh bem mais caros em CPU
@@ -99,7 +110,7 @@ public class JwtService {
     JwtTimestampValidator timestamps = new JwtTimestampValidator(Duration.ZERO);
     timestamps.setClock(clock);
     NimbusJwtDecoder nimbus = NimbusJwtDecoder.withPublicKey(publicKey).signatureAlgorithm(SignatureAlgorithm.RS256).build();
-    nimbus.setJwtValidator(new DelegatingOAuth2TokenValidator<>(timestamps, new JwtIssuerValidator(ISSUER)));
+    nimbus.setJwtValidator(new DelegatingOAuth2TokenValidator<>(timestamps, new JwtIssuerValidator(ISSUER), audience(AUDIENCE_API)));
     this.decoder = nimbus;
 
     this.accessTtl = accessTtl;
@@ -184,6 +195,7 @@ public class JwtService {
         .subject(String.valueOf(user.getId()))
         .issuedAt(now)
         .expiresAt(expiresAt)
+        .audience(java.util.List.of(AUDIENCE_API))
         .claim(CLAIM_USERNAME, user.getUser())
         .claim(CLAIM_ROLE, user.getRole().name())
         .build();
@@ -192,6 +204,35 @@ public class JwtService {
         .getTokenValue();
 
     return new AccessToken(token, expiresAt);
+  }
+
+  // Ticket de upload de logs para o intra: curto, só para um pedido e só para o dono dele (sub). Não serve como access token
+  public AccessToken issueUploadTicket(Long userId, UUID requestId, Duration ttl) {
+    Instant now = clock.instant();
+    Instant expiresAt = now.plus(ttl).truncatedTo(ChronoUnit.SECONDS);
+
+    JwtClaimsSet claims = JwtClaimsSet.builder()
+        .issuer(ISSUER)
+        .subject(String.valueOf(userId))
+        .issuedAt(now)
+        .expiresAt(expiresAt)
+        .id(UUID.randomUUID().toString())
+        .audience(java.util.List.of(AUDIENCE_INTRA_UPLOAD))
+        .claim(CLAIM_REQUEST_ID, requestId.toString())
+        .build();
+
+    String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(SignatureAlgorithm.RS256).keyId(keyId).build(), claims))
+        .getTokenValue();
+
+    return new AccessToken(token, expiresAt);
+  }
+
+  private static OAuth2TokenValidator<Jwt> audience(String expected) {
+    OAuth2Error error = new OAuth2Error("invalid_token", "The token audience is not valid", null);
+
+    return jwt -> jwt.getAudience() != null && jwt.getAudience().contains(expected)
+        ? OAuth2TokenValidatorResult.success()
+        : OAuth2TokenValidatorResult.failure(error);
   }
 
   public JwtDecoder decoder() {
