@@ -1,0 +1,98 @@
+{
+  "properties": [
+    {
+      "name": "cors.allowed-origins",
+      "type": "java.lang.String",
+      "description": "Origens permitidas pelo CORS, separadas por vírgula. Em branco, nenhuma origem de navegador é liberada."
+    },
+    {
+      "name": "login.rate-limit.window-minutes",
+      "type": "java.lang.Integer",
+      "description": "Janela, em minutos, em que as falhas de login são contadas (em memória, vale para uma única instância).",
+      "defaultValue": 15
+    },
+    {
+      "name": "login.rate-limit.max-failures-per-user",
+      "type": "java.lang.Integer",
+      "description": "Falhas de login por usuário dentro da janela antes de bloquear novas tentativas.",
+      "defaultValue": 5
+    },
+    {
+      "name": "login.rate-limit.max-failures-per-ip",
+      "type": "java.lang.Integer",
+      "description": "Falhas de login por IP dentro da janela antes de bloquear. 0 desliga o limite por IP.",
+      "defaultValue": 0
+    },
+    {
+      "name": "jwt.private-key",
+      "type": "java.lang.String",
+      "description": "Chave privada RSA (PKCS#8, de 2048 a 4096 bits; PEM ou base64 numa linha) que assina os access tokens. Obrigatória: sem ela a API não sobe."
+    },
+    {
+      "name": "jwt.secret",
+      "type": "java.lang.String",
+      "description": "Segredo (mínimo 32 bytes) do qual são derivados os hashes dos refresh tokens. Obrigatório: sem ele a API não sobe."
+    },
+    {
+      "name": "jwt.access-token-minutes",
+      "type": "java.lang.Integer",
+      "description": "Validade do access token, em minutos.",
+      "defaultValue": 15
+    },
+    {
+      "name": "jwt.refresh-token-days",
+      "type": "java.lang.Integer",
+      "description": "Validade do refresh token, em dias.",
+      "defaultValue": 7
+    },
+    {
+      "name": "jwt.refresh-reuse-grace-seconds",
+      "type": "java.lang.Integer",
+      "description": "Tolerância, em segundos, ao repetir um refresh token recém-trocado (resposta perdida, pedidos simultâneos).",
+      "defaultValue": 10
+    },
+    {
+      "name": "jwt.max-sessions-per-user",
+      "type": "java.lang.Integer",
+      "description": "Sessões ativas por usuário: ao passar disso, um novo login encerra as mais antigas.",
+      "defaultValue": 10
+    },
+    {
+      "name": "jwt.refresh-chain-max-days",
+      "type": "java.lang.Integer",
+      "description": "Vida total de uma cadeia de refresh (um login e suas trocas); depois disso é preciso entrar de novo.",
+      "defaultValue": 30
+    },
+    {
+      "name": "intra.service-key",
+      "type": "java.lang.String",
+      "description": "Chave (mínimo 32 bytes) que o intra envia em X-Service-Key para as rotas /internal. Em branco, as rotas ficam desligadas."
+    },
+    {
+      "name": "intra.url",
+      "type": "java.lang.String",
+      "description": "Endereço público do intra que o cliente usa para enviar os logs: https, ou http só para localhost. Em branco, o cliente nunca recebe pedido pendente."
+    },
+    {
+      "name": "intra.ticket-minutes",
+      "type": "java.lang.Integer",
+      "description": "Validade, em minutos, do ticket de upload entregue ao cliente.",
+      "defaultValue": 10
+    },
+    {
+      "name": "admin.user",
+      "type": "java.lang.String",
+      "description": "Usuário do Admin criado na subida, só se ainda não existir nenhum."
+    },
+    {
+      "name": "admin.email",
+      "type": "java.lang.String",
+      "description": "E-mail do Admin criado na subida."
+    },
+    {
+      "name": "admin.password",
+      "type": "java.lang.String",
+      "description": "Senha do Admin criado na subida; segue a política de senha do cadastro."
+    }
+  ]
+}
