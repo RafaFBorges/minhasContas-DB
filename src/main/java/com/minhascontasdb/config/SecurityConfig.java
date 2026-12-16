@@ -30,7 +30,6 @@ import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minhascontasdb.dto.AuthUser;
 import com.minhascontasdb.dto.Errors.ErrorResponseDTO;
-import com.minhascontasdb.dto.Errors.ErrorResponseDTOObject;
 import com.minhascontasdb.dto.Errors.ForbiddenError;
 import com.minhascontasdb.dto.Errors.InvalidAccessError;
 import com.minhascontasdb.service.JwtService;

@@ -9,12 +9,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.minhascontasdb.service.LogRequest;
 
-@Repository
 public interface LogRequestPersistence extends JpaRepository<LogRequest, UUID> {
   // O pedido pendente mais antigo do usuário (não concluído e não vencido)
   Optional<LogRequest> findFirstByUserIdAndCompletedAtIsNullAndExpiresAtAfterOrderByCreatedAtAsc(Long userId, Instant now);
